@@ -30,6 +30,7 @@ class BriefModel(Base):
     observed_from: Mapped[Any] = mapped_column(DateTime(timezone=True), nullable=False)
     observed_to: Mapped[Any] = mapped_column(DateTime(timezone=True), nullable=False)
     created_at: Mapped[Any] = mapped_column(DateTime(timezone=True), nullable=False)
+    business: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     __table_args__ = (
         CheckConstraint("outcome IN ('baseline_created','no_change','changes_detected','partial',"
                         "'rebaseline_required','unavailable')", name="ck_ci_brief_outcome"),
