@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 from collections import Counter
 import json
+import logging
 from datetime import datetime
 from pathlib import Path
 from uuid import UUID, uuid4
@@ -17,15 +18,28 @@ from app.modules.competitive_intelligence.brief_contracts import (
     BRIEF_SCHEMA_VERSION, BriefFinding, BriefSourceCoverage, IntelligenceBrief,
 )
 from app.modules.competitive_intelligence.brief_render import advisory_actions, render_markdown
-from app.modules.competitive_intelligence.ports import BriefRepository, SnapshotRepository
+from app.modules.competitive_intelligence.business_report import (
+    MAX_PRICING_SOURCES, BusinessReport, FactChange, PlanRow, ProductFacts, RoleSection,
+    apply_review, convert_facts, diff_facts, facts_payload, numbered_points, parse_price, verify_facts,
+    verify_points,
+)
+from app.modules.competitive_intelligence.ports import (
+    BriefRepository, BusinessAnalyst, ExchangeRates, SnapshotRepository,
+)
 from app.modules.runs.service import RunService
 from app.shared.errors import ConflictError, ResourceNotFoundError
+
+logger = logging.getLogger(__name__)
 
 
 class BriefService:
     def __init__(self, briefs: BriefRepository, snapshots: SnapshotRepository, blobs,
-                 runs: RunService) -> None:
+                 runs: RunService, analyst: BusinessAnalyst | None = None,
+                 rates: ExchangeRates | None = None) -> None:
         self.briefs, self.snapshots, self.blobs, self.runs = briefs, snapshots, blobs, runs
+        self.analyst = analyst
+        self.rates = rates
+
 
     @staticmethod
     def content_hash(brief: IntelligenceBrief) -> str:
@@ -36,8 +50,11 @@ class BriefService:
         stored record with the same exclusion.
         """
         # source_label is display-only; excluding it keeps earlier briefs verifiable.
-        payload = brief.model_dump(mode="json", exclude={
-            "artifact_uri": True, "artifact_hash": True, "source_coverage": {"__all__": {"source_label"}}})
+        exclude: dict = {
+            "artifact_uri": True, "artifact_hash": True, "source_coverage": {"__all__": {"source_label"}}}
+        if brief.business is None:
+            exclude["business"] = True
+        payload = brief.model_dump(mode="json", exclude=exclude)
         return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()
 
     @staticmethod
@@ -85,6 +102,119 @@ class BriefService:
                    else "partial" if code in ("partial", "rebaseline_required") else "insufficient")
         return code, quality
 
+    async def _business_report(self, run, comparisons, owner_id: str) -> BusinessReport | None:
+        """Read pricing pages one at a time into verified facts, changes and role views."""
+        if self.analyst is None:
+            return None
+        scope = (run.input_data or {}).get("competitive_intelligence")
+        config = scope.get("config") if isinstance(scope, dict) else None
+        products = (config or {}).get("products") or []
+        by_source = {str(comparison.source_id): comparison for comparison in comparisons}
+        labels = self._source_labels(run)
+        eligible = []
+        notes: list[str] = []
+        unusable: set[str] = set()
+        for product in products:
+            name = str(product.get("name") or "")
+            kind = "own" if product.get("kind") == "own" else "competitor"
+            for source in product.get("sources") or []:
+                if source.get("kind") != "pricing":
+                    continue
+                comparison = by_source.get(str(source.get("id")))
+                if comparison is None or comparison.current_snapshot_id is None:
+                    continue
+                if comparison.outcome == "unavailable":
+                    # The capture was gated (a challenge page, an empty body); its text is
+                    # not the product's pricing and must not become report facts.
+                    identity = str(comparison.source_id)
+                    if identity not in unusable:
+                        unusable.add(identity)
+                        notes.append(f"Could not use the pricing page of {name} this run "
+                                     f"({', '.join(comparison.reason_codes) or 'unavailable'}).")
+                    continue
+                eligible.append((name, kind, source, comparison))
+        if len(eligible) > MAX_PRICING_SOURCES:
+            notes.append(f"Read the first {MAX_PRICING_SOURCES} pricing pages; the rest are not in this report.")
+            eligible = eligible[:MAX_PRICING_SOURCES]
+        facts: list[ProductFacts] = []
+        changes: list[FactChange] = []
+        unpriced: set[str] = set()
+        for name, kind, source, comparison in eligible:
+            current_id = str(comparison.current_snapshot_id)
+            try:
+                _, text = await self.snapshots.snapshot_text(current_id, owner_id)
+                raw = await self.analyst.extract_pricing(text)
+                if raw is None:
+                    notes.append(f"Could not read pricing for {name}.")
+                    continue
+                verified = verify_facts(raw, text)
+                if verified.plans and not any(plan.price for plan in verified.plans) and name not in unpriced:
+                    notes.append(f"Prices for {name} were not on the captured page.")
+                    unpriced.add(name)
+                facts.append(ProductFacts(
+                    product=name, kind=kind, source_label=labels.get(str(source.get("id")), ""),
+                    source_url=str(source.get("url") or ""), has_free_plan=verified.has_free_plan,
+                    plans=[PlanRow(name=plan.name, price=plan.price, billing=plan.billing,
+                                   features=plan.features) for plan in verified.plans]))
+                if comparison.outcome == "changed" and comparison.baseline_snapshot_id:
+                    _, before_text = await self.snapshots.snapshot_text(
+                        str(comparison.baseline_snapshot_id), owner_id)
+                    before_raw = await self.analyst.extract_pricing(before_text)
+                    if before_raw is not None:
+                        changes.extend(diff_facts(name, verify_facts(before_raw, before_text), verified))
+            except Exception as exc:
+                logger.warning("Could not read pricing for %s", name, exc_info=exc)
+                notes.append(f"Could not read pricing for {name}.")
+        needs_conversion = any(
+            (parsed := parse_price(plan.price)) is not None and parsed[1] != "USD"
+            for entry in facts for plan in entry.plans)
+        if needs_conversion:
+            rates = await self.rates.usd_rates() if self.rates else None
+            facts, converted = convert_facts(facts, rates)
+            if converted:
+                updated = self.rates.updated if self.rates is not None else ""
+                notes.append(f"Prices in other currencies are converted to USD at the {updated} rate. "
+                             "A page shown in another country may list a local price, not the US price.")
+            elif rates is None:
+                notes.append("Prices in other currencies could not be converted to USD this time; "
+                             "compare them with care.")
+        own = next((product for product in products if product.get("kind") == "own"), None)
+        own_name = str((own or {}).get("name") or "your product")
+        own_description = str((own or {}).get("description") or "")
+        competitor_facts = [entry for entry in facts if entry.kind == "competitor"]
+        reviewed = False
+        if competitor_facts:
+            payload = facts_payload(own_name, own_description, facts, changes)
+            sections: list[RoleSection] = []
+            for role in ("product_manager", "sales", "marketing"):
+                draft = await self.analyst.write_section(role, payload)
+                sections.append(RoleSection(role=role, points=verify_points(draft, payload) if draft else []))
+                if draft is None:
+                    notes.append(f"The {role.replace('_', ' ')} view could not be written this time.")
+            points = numbered_points(sections)
+            if points:
+                try:
+                    review = await self.analyst.review_points(payload, points)
+                    if review is None:
+                        notes.append("The fact check could not run this time; the views below were not checked.")
+                    else:
+                        sections, removed = apply_review(sections, review)
+                        reviewed = True
+                        if removed:
+                            notes.append(
+                                f"A fact check removed {removed} point(s) that did not match the facts.")
+                except Exception as exc:
+                    logger.warning("Business fact check failed; the views are left unchecked", exc_info=exc)
+                    notes.append("The fact check could not run this time; the views below were not checked.")
+        else:
+            sections = []
+        if competitor_facts and not any(entry.kind == "own" for entry in facts):
+            notes.append("Your own product's prices are unknown; add its pricing page to the watchlist to compare.")
+        if not facts and not notes:
+            return None
+        return BusinessReport(facts=facts, changes=changes[:40], sections=sections, notes=notes[:16],
+                              reviewed=reviewed)
+
     async def build_brief(self, watchlist_id: UUID, revision_id: UUID, run_id: UUID, owner_id: str,
                           created_at: datetime) -> IntelligenceBrief:
         """Assemble, render, store and record the brief for one completed owned run."""
@@ -97,6 +227,11 @@ class BriefService:
             raise ConflictError("Run does not belong to this watchlist revision.", code="brief_scope_mismatch")
         comparisons = await self.snapshots.list_comparisons(str(run_id), owner_id)
         candidates = await self.snapshots.list_candidates(str(run_id), owner_id)
+        try:
+            business = await self._business_report(run, comparisons, owner_id)
+        except Exception as exc:
+            logger.warning("Business report generation failed; the technical brief is unchanged", exc_info=exc)
+            business = None
         outcome, quality = self.derive_outcome([comparison.outcome for comparison in comparisons])
         labels = self._source_labels(run)
         coverage = [BriefSourceCoverage(source_id=comparison.source_id,
@@ -142,7 +277,8 @@ class BriefService:
             summary=summary, findings=findings, source_coverage=coverage, conflicts=[],
             limitations=limitations, advisory_actions=advisory_actions(outcome),
             artifact_id=str(brief_id), artifact_uri="", artifact_hash="0" * 64,
-            observed_from=min(decided), observed_to=max(decided), created_at=created_at)
+            observed_from=min(decided), observed_to=max(decided), created_at=created_at,
+            business=business)
         content_hash = self.content_hash(brief)
         brief = brief.model_copy(update={"artifact_hash": content_hash})
         text = render_markdown(brief)

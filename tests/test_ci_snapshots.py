@@ -92,6 +92,21 @@ class TestSnapshotNormalization(unittest.TestCase):
                          ("ineligible", ["unexpected_status"]))
         self.assertEqual(quality_gate(PRICING_V1 * 4, None, 200, False, "pricing"), ("eligible", []))
 
+    def test_challenge_phrase_with_a_visible_price_is_eligible(self) -> None:
+        text = ("# Pricing\n\nPro plan costs $5 USD per month, billed annually ex VAT.\n\n"
+                "## Features\n\nSSO included, unlimited projects and priority support.\n\n"
+                "Already have an account? Sign in to comment.\n" * 4)
+        self.assertGreaterEqual(len(text), 200)
+        self.assertEqual(quality_gate(text, None, 200, False, "pricing"), ("eligible", []))
+
+    def test_short_human_check_without_a_price_is_ineligible(self) -> None:
+        self.assertEqual(quality_gate("Please verify you are human", None, 200, False, "pricing"),
+                         ("ineligible", ["challenge_page"]))
+
+    def test_login_wall_without_a_price_is_ineligible(self) -> None:
+        self.assertEqual(quality_gate("Sign in to continue", None, 200, False, "pricing"),
+                         ("ineligible", ["challenge_page"]))
+
 
 class TestCompareSnapshots(unittest.TestCase):
     def test_first_eligible_capture_creates_baseline_never_a_change(self) -> None:

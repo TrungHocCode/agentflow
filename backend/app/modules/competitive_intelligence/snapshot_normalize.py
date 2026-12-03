@@ -94,7 +94,10 @@ def quality_gate(text: str, final_url: str | None, http_status: int | None, trun
     if truncated:
         return "ineligible", ["truncated_capture"]
     lowered = text.lower()
-    if any(phrase in lowered for phrase in _CHALLENGE_PHRASES):
+    # A challenge phrase alone proves nothing: real pricing pages say "Log in to ..." in
+    # their navigation. Access walls and bot checks do not show prices, so a visible
+    # price amount means the page rendered and is worth comparing.
+    if any(phrase in lowered for phrase in _CHALLENGE_PHRASES) and not _PRICE.search(text):
         return "ineligible", ["challenge_page"]
     if len(text) < MIN_ELIGIBLE_CHARS:
         return "ineligible", ["below_minimum_length"]

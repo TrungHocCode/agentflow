@@ -12,6 +12,7 @@ from app.modules.competitive_intelligence.snapshot_contracts import (
     ChangeCandidate, FetchOutcome, RunSourceComparison, SourceSnapshot,
 )
 from app.modules.competitive_intelligence.brief_contracts import IntelligenceBrief
+from app.modules.competitive_intelligence.business_report import PricingFacts, ReviewDraft, RoleDraft
 from app.modules.competitive_intelligence.investigation_contracts import InvestigationRound
 from app.modules.competitive_intelligence.schedule_contracts import Notification, Schedule
 from app.modules.competitive_intelligence.setup_recommend import ProductBrief, SetupRecommendation
@@ -114,3 +115,15 @@ class SetupPlanner(Protocol):
     async def propose(self, messages: list[dict[str, str]]) -> CreateWatchlist: ...
     async def recommend(self, prompt: str) -> SetupRecommendation: ...
     async def read_brief(self, prompt: str) -> ProductBrief | None: ...
+
+
+class BusinessAnalyst(Protocol):
+    async def extract_pricing(self, page: str) -> PricingFacts | None: ...
+    async def write_section(self, role: str, payload: dict) -> RoleDraft | None: ...
+    async def review_points(self, payload: dict, points: list[dict]) -> ReviewDraft | None: ...
+
+
+class ExchangeRates(Protocol):
+    updated: str
+
+    async def usd_rates(self) -> dict[str, float] | None: ...

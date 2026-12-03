@@ -15,6 +15,7 @@ from app.infrastructure.postgres.models.competitive_intelligence_brief import Br
 from app.modules.competitive_intelligence.brief_contracts import (
     BriefFinding, BriefSourceCoverage, IntelligenceBrief,
 )
+from app.modules.competitive_intelligence.business_report import BusinessReport
 from app.shared.errors import ApplicationError, PersistenceError, ResourceNotFoundError
 
 
@@ -45,7 +46,8 @@ class PostgresBriefRepository:
             conflicts=list(record.conflicts or []), limitations=list(record.limitations or []),
             advisory_actions=list(record.advisory_actions or []), artifact_id=record.artifact_id,
             artifact_uri=record.artifact_uri, artifact_hash=record.artifact_hash,
-            observed_from=record.observed_from, observed_to=record.observed_to, created_at=record.created_at)
+            observed_from=record.observed_from, observed_to=record.observed_to, created_at=record.created_at,
+            business=BusinessReport(**record.business) if record.business else None)
 
     async def save_brief(self, brief: IntelligenceBrief, owner_id: str) -> IntelligenceBrief:
         async with self.session() as session:
@@ -62,7 +64,8 @@ class PostgresBriefRepository:
                 conflicts=list(brief.conflicts), limitations=list(brief.limitations),
                 advisory_actions=list(brief.advisory_actions), artifact_id=brief.artifact_id,
                 artifact_uri=brief.artifact_uri, artifact_hash=brief.artifact_hash,
-                observed_from=brief.observed_from, observed_to=brief.observed_to, created_at=brief.created_at))
+                observed_from=brief.observed_from, observed_to=brief.observed_to, created_at=brief.created_at,
+                business=brief.business.model_dump(mode="json") if brief.business else None))
             await session.flush()
             return brief
 
