@@ -14,7 +14,7 @@ from app.modules.competitive_intelligence.models import Contract
 
 Cadence = Literal["daily", "weekly"]
 NotificationKind = Literal["run_completed", "run_failed", "brief_ready", "schedule_skipped",
-                           "schedule_blocked", "schedule_fired"]
+                           "schedule_blocked", "schedule_fired", "price_changed"]
 
 
 class Schedule(Contract):

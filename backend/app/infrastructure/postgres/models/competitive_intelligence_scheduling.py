@@ -35,5 +35,6 @@ class NotificationModel(Base):
     read_at: Mapped[Any | None] = mapped_column(DateTime(timezone=True), nullable=True)
     __table_args__ = (
         CheckConstraint("kind IN ('run_completed','run_failed','brief_ready','schedule_skipped',"
-                        "'schedule_blocked','schedule_fired')", name="ck_ci_notification_kind"),
+                        "'schedule_blocked','schedule_fired','price_changed')",
+                        name="ck_ci_notification_kind"),
         Index("ix_ci_notifications_owner", "owner_id", "read_at", "created_at"))

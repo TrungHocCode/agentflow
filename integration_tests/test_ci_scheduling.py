@@ -174,7 +174,7 @@ class TestCIRealScheduling(unittest.IsolatedAsyncioTestCase):
                 self.assertIn("ci_schedules", tables)
                 self.assertIn("ci_notifications", tables)
                 version = await connection.scalar(text("SELECT version_num FROM alembic_version"))
-                self.assertEqual(version, "0014_ci_brief_business")
+                self.assertEqual(version, "0015_ci_price_notification")
         finally:
             async with engine.begin() as connection:
                 await connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))

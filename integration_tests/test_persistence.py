@@ -375,7 +375,7 @@ class TestRealPersistence(unittest.IsolatedAsyncioTestCase):
                 <= set(tables)
             )
             self.assertEqual(await connection.scalar(text("SELECT version_num FROM alembic_version")),
-                             "0014_ci_brief_business")
+                             "0015_ci_price_notification")
 
     async def test_conversation_turn_acceptance_is_idempotent_serialized_and_replayable(self) -> None:
         repository = PostgresConversationRepository()

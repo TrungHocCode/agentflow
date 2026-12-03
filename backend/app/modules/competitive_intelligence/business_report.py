@@ -372,7 +372,7 @@ def _free_label(value: bool | None) -> str:
     return "yes" if value else "no"
 
 
-def _change_line(change: FactChange) -> str:
+def change_line(change: FactChange) -> str:
     if change.change == "price":
         return f"- {change.product} {change.plan}: {change.before} -> {change.after}"
     if change.change == "added":
@@ -403,7 +403,7 @@ def render_business_markdown(report: BusinessReport) -> str:
                  for entry in report.facts)
     lines.extend(["", "### What changed", ""])
     if report.changes:
-        lines.extend(_change_line(change) for change in report.changes)
+        lines.extend(change_line(change) for change in report.changes)
     else:
         lines.append("No pricing change this run.")
     titles = {"product_manager": "Product manager view", "sales": "Sales view",
