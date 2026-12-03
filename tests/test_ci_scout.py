@@ -45,6 +45,19 @@ class StubBatchTool:
         return batch_payload(self.results)
 
 
+class SequenceBatchTool(StubBatchTool):
+    """One result list per call; the last list repeats."""
+
+    def __init__(self, results_by_call):
+        super().__init__(results_by_call[0])
+        self.results_by_call = results_by_call
+
+    def __call__(self, queries, max_results):
+        self.calls.append((list(queries), max_results))
+        index = min(len(self.calls) - 1, len(self.results_by_call) - 1)
+        return batch_payload(self.results_by_call[index])
+
+
 COMPETITOR_RESULTS = [
     {"url": "https://www.todoist.com/pricing", "title": "Todoist Pricing",
      "snippet": "Todoist pricing plans for teams"},
@@ -293,6 +306,9 @@ class TestScoutStageA(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(_site_of("Bear Notes", records("apple.com", "bear.app")), "bear.app")
         self.assertEqual(_site_of("Zoho CRM", records("zoho.com")), "zoho.com")
         self.assertEqual(_site_of("Monday.com", records("www.monday.com")), "monday.com")
+        # A multi-word name may sit on its first word's domain when the page names the whole product.
+        self.assertEqual(_site_of("iA Writer", [{"url": "https://ia.net/writer/pricing",
+                                                 "title": "iA Writer – Pricing"}]), "ia.net")
         self.assertIsNone(_site_of("Jira", records("atlassian.com", "trustradius.com")))
         # Platforms host many products; their root site is not "Apple Notes".
         self.assertIsNone(_site_of("Apple Notes", records("apple.com")))
@@ -456,14 +472,14 @@ class TestScoutListicles(unittest.IsolatedAsyncioTestCase):
         ])
         self.assertIn("2 comparison article(s): blog.example, review.example", products[0].rationale)
         # Bear Notes is listed by one article and not linked, so only Notion was looked up.
-        self.assertEqual(tool.calls[1][0], ["Notion pricing"])
+        self.assertEqual(tool.calls[1][0], ["Notion"])
         self.assertEqual(len(tool.calls), 2)
 
     async def test_a_name_in_one_article_without_a_link_is_not_looked_up(self) -> None:
         tool = StubBatchTool(self.RESULTS)
         products = await ScoutDiscovery(tool, page_fetcher=self.fetch).stage_a(
             "I make InkPad, a note-taking app. Find my competitors.")
-        self.assertNotIn("Bear Notes pricing", tool.calls[1][0])
+        self.assertNotIn("Bear Notes", tool.calls[1][0])
         self.assertNotIn("Bear Notes", [p.name for p in products])
 
     async def test_a_lookup_site_that_shares_no_word_with_the_category_is_dropped(self) -> None:
@@ -471,7 +487,10 @@ class TestScoutListicles(unittest.IsolatedAsyncioTestCase):
                                        "snippet": "Maps and atlases"}]
         products = await ScoutDiscovery(StubBatchTool(results), page_fetcher=self.fetch).stage_a(
             "I make InkPad, a note-taking app. Find my competitors.")
-        self.assertEqual([p.name for p in products if p.kind == "competitor"], ["Obsidian"])
+        competitors = [p for p in products if p.kind == "competitor"]
+        # The namesake site is dropped, but a name both articles list is kept without a website.
+        self.assertEqual([p.name for p in competitors], ["Obsidian", "Notion"])
+        self.assertIsNone(competitors[1].official_website)
 
     async def test_named_competitors_skip_the_articles(self) -> None:
         tool = StubBatchTool(self.RESULTS)
@@ -490,6 +509,73 @@ class TestScoutListicles(unittest.IsolatedAsyncioTestCase):
         products = await scout.stage_a("I make InkPad, a note-taking app. Find my competitors.")
         self.assertEqual([p.official_website for p in products if p.kind == "competitor"], ["https://notion.com/"])
         self.assertTrue(any("did not list readable product names" in warning for warning in scout.warnings))
+
+    async def test_reads_eight_of_nine_comparison_articles(self) -> None:
+        results = [{"url": f"https://blog{index}.example/best-notes", "title": "The 10 best note apps in 2026",
+                    "snippet": "x"} for index in range(9)]
+        fetched = []
+
+        async def fetch(url):
+            fetched.append(url)
+            return {"final_url": url, "title": "", "text": "", "markdown": "", "links": []}
+
+        await ScoutDiscovery(StubBatchTool(results), page_fetcher=fetch).stage_a(
+            "I make InkPad, a note-taking app. Find my competitors.")
+        self.assertEqual(len(fetched), 8)
+
+
+class TestScoutListedWithoutWebsite(unittest.IsolatedAsyncioTestCase):
+    ARTICLES = [
+        {"url": "https://blog.example/best-notes", "title": "The 10 best note apps in 2026", "snippet": "x"},
+        {"url": "https://review.example/notes", "title": "Best note-taking apps compared", "snippet": "x"},
+    ]
+    PROMPT = "I make NoteNest, a note-taking app. Find my competitors."
+
+    @staticmethod
+    def fetch_listing(name):
+        async def fetch(url):
+            return {"final_url": url, "title": "", "text": "", "markdown": f"## {name}", "links": []}
+        return fetch
+
+    async def test_a_product_listed_twice_without_a_website_is_kept(self) -> None:
+        tool = SequenceBatchTool([self.ARTICLES, [
+            {"url": "https://www.apple.com/notes", "title": "Apple Notes – Apple", "snippet": "note-taking app"},
+            {"url": "https://www.trustradius.com/notes", "title": "Apple Notes Reviews", "snippet": "note-taking app"},
+        ]])
+        scout = ScoutDiscovery(tool, page_fetcher=self.fetch_listing("Apple Notes"))
+        products = await scout.stage_a(self.PROMPT)
+
+        apple = next(product for product in products if product.name == "Apple Notes")
+        self.assertIsNone(apple.official_website)
+        self.assertFalse(apple.suggested)
+        self.assertIn("Listed in 2 comparison article(s)", apple.rationale)
+        self.assertIn("add its pricing page URL to track it", apple.rationale)
+        self.assertTrue(any("No website found for Apple Notes; add a source URL"
+                            in warning for warning in scout.warnings))
+
+    async def test_first_word_domain_with_the_full_name_matches(self) -> None:
+        tool = SequenceBatchTool([self.ARTICLES, [
+            {"url": "https://ia.net/writer/pricing", "title": "iA Writer – Pricing",
+             "snippet": "note-taking app pricing plans"},
+        ]])
+        scout = ScoutDiscovery(tool, page_fetcher=self.fetch_listing("iA Writer"))
+        products = await scout.stage_a(self.PROMPT)
+
+        writer = next(product for product in products if product.name == "iA Writer")
+        self.assertEqual(writer.official_website, "https://ia.net/")
+        self.assertTrue(writer.suggested)
+        self.assertEqual(tool.calls[1][0], ["iA Writer"])
+        self.assertFalse(any("No website found" in warning for warning in scout.warnings))
+
+    async def test_first_word_domain_without_the_full_name_does_not_match(self) -> None:
+        tool = SequenceBatchTool([self.ARTICLES, [
+            {"url": "https://simple.com/", "title": "Simple Bank", "snippet": "Banking"},
+        ]])
+        products = await ScoutDiscovery(tool, page_fetcher=self.fetch_listing("Simple Notes")).stage_a(self.PROMPT)
+
+        simple = next(product for product in products if product.name == "Simple Notes")
+        self.assertIsNone(simple.official_website)
+        self.assertEqual(tool.calls[1][0], ["Simple Notes"])
 
 
 def brief(own=None, named=(), category=None, local=None):

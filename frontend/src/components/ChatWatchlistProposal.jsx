@@ -119,14 +119,28 @@ export default function ChatWatchlistProposal({ setup, messages, onCreated }) {
       .map(({ url }) => url);
   }
 
+  // The server requires every source to be on the product's website; a product found without one
+  // still has a site, the origin of its first picked source URL.
+  function websiteFor(productIndex) {
+    const item = recommendation?.products?.[productIndex];
+    if (item?.official_website) return item.official_website;
+    const [first] = pickedSourceUrls(productIndex);
+    if (!first) return null;
+    try {
+      return `${new window.URL(first).origin}/`;
+    } catch {
+      return null;
+    }
+  }
+
   // Mirrors the server's approval rules so the user fixes gaps here, not after creating.
   function missingItems() {
     const picked = (recommendation?.products || []).map((item, index) => ({ item, index }))
       .filter(({ index }) => isPicked(index));
     const competitors = picked.filter(({ item }) => item.kind === 'competitor');
     const offSite = picked.flatMap(({ item, index }) => pickedSourceUrls(index)
-      .filter((url) => !onSite(url, item.official_website))
-      .map((url) => `${url} to be on ${item.name}'s site (${siteHost(item.official_website || '') || 'no website'})`));
+      .filter((url) => !onSite(url, websiteFor(index)))
+      .map((url) => `${url} to be on ${item.name}'s site (${siteHost(websiteFor(index) || '') || 'no website'})`));
     return [
       !picked.some(({ item }) => item.kind === 'own') && 'your own product',
       competitors.length === 0 && 'at least one competitor',
@@ -240,7 +254,7 @@ export default function ChatWatchlistProposal({ setup, messages, onCreated }) {
             name: item.name,
             kind: item.kind,
             company: item.company || '',
-            official_website: item.official_website || null,
+            official_website: websiteFor(index) || null,
             profile: { facts: [], target_segments: [] },
             sources: (item.sources || [])
               .map((source, sub) => ({ source, key: sourceKey(index, sub) }))
