@@ -33,7 +33,7 @@ MAX_RESULTS_PER_QUERY = 5
 MAX_PRODUCTS = 10
 MAX_SOURCES_PER_DOMAIN = 5
 MAX_TOOL_CALLS_PER_STAGE = 2
-MAX_LISTICLES = 4
+MAX_LISTICLES = 8
 
 DIMENSION_QUERY_TERMS: dict[str, str] = {
     "pricing": "pricing page",
@@ -331,15 +331,18 @@ def _listed_names(markdown: str) -> list[str]:
 
 
 def _site_record(name: str, records: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The first result whose domain is plausibly the product's own (bear.app for "Bear Notes").
-
-    The domain name must be the product name or part of it; a longer one (craftybase.com for "Craft") is another firm.
-    """
+    """First result plausibly on the product's own site: name, part of it, or first word plus full name."""
     wanted = _compact(name)
+    words = name.split()
+    first = _compact(words[0]) if words else ""
     for record in records:
         domain = _registrable_domain(str(record.get("url") or ""))
         label = _compact(domain.split(".")[0]) if domain else ""
         if label and (label == wanted or (len(label) >= 4 and label in wanted and domain not in _PLATFORM_DOMAINS)):
+            return record
+        # "iA Writer" on ia.net: the first word is the label and the page names the whole product.
+        text = _compact(f"{record.get('title') or ''} {record.get('snippet') or ''}")
+        if (label and len(words) >= 2 and label == first and domain not in _PLATFORM_DOMAINS and wanted in text):
             return record
     return None
 
@@ -728,7 +731,7 @@ class ScoutDiscovery:
     async def _listed_products(self, records: list[dict[str, Any]], own: str | None,
                                category: str | None = None,
                                local_description: str | None = None) -> list[RecommendedProduct]:
-        """Read the top "best X" articles and keep the products they list that have a website of their own."""
+        """Read the top "best X" articles and keep their products that have a site or are listed by 2+ articles."""
         articles: list[dict[str, Any]] = []
         article_domains: set[str] = set()
         for record in records:
@@ -774,8 +777,8 @@ class ScoutDiscovery:
         unresolved = [key for key in ranked if sites[key] is None
                       and counts[key] >= min(2, read)][:MAX_BATCH_QUERIES]
         if unresolved:
-            # Pricing pages live on the product's own site; "<name> official website" mostly finds directories.
-            lookups = await self._search([f"{names[key]} pricing" for key in unresolved], MAX_RESULTS_PER_QUERY)
+            # Measured: "<name> pricing" finds price trackers; the bare name finds evernote.com and ia.net.
+            lookups = await self._search([names[key] for key in unresolved], MAX_RESULTS_PER_QUERY)
             topic = {token for token in _tokens(category or "") if len(token) >= 3 and token not in _STOPWORDS}
             for key in unresolved:
                 record = _site_record(names[key], lookups)
@@ -786,9 +789,23 @@ class ScoutDiscovery:
                 sites[key] = _registrable_domain(str(record.get("url") or "")) if record else None
         products: list[RecommendedProduct] = []
         seen: set[str] = set()
+        missing_sites: list[str] = []
         for key in ranked:
             domain = sites[key]
-            if domain is None or domain in seen or domain in article_domains:
+            if domain is None:
+                # A competitor listed by several articles must not vanish; keep it for the user to add a URL.
+                if counts[key] >= 2:
+                    missing_sites.append(names[key])
+                    products.append(RecommendedProduct(
+                        name=names[key], kind="competitor", suggested=False, company="",
+                        official_website=None, sources=[], provenance="web_search",
+                        rationale=(
+                            f"Listed in {counts[key]} comparison article(s): {', '.join(listed_by[key])}. "
+                            "No website of its own was found; add its pricing page URL to track it."
+                        )[:500],
+                    ))
+                continue
+            if domain in seen or domain in article_domains:
                 continue
             seen.add(domain)
             rationale = f"Listed in {counts[key]} comparison article(s): {', '.join(listed_by[key])}."
@@ -796,6 +813,8 @@ class ScoutDiscovery:
                 name=names[key], kind="competitor", suggested=counts[key] >= 2, company="",
                 official_website=f"https://{domain}/", sources=[], provenance="web_search", rationale=rationale[:500],
             ))
+        if missing_sites:
+            self._warn(f"No website found for {', '.join(missing_sites)}; add a source URL to track them.")
         if not products:
             self._warn("No listed product had a website matching its name; add competitors by hand.")
         return products
