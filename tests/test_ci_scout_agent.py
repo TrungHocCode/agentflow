@@ -73,7 +73,7 @@ class TestScoutAgentChecks(unittest.IsolatedAsyncioTestCase):
         products, _ = await h.run(f"PRODUCT: Obsidian | SOURCE: {LIST_URL}\nPRODUCT: Bear | SOURCE: {LIST_URL}")
         sites = {p.name: p.official_website for p in products}
         self.assertEqual(sites, {"Obsidian": "https://obsidian.md/", "Bear": "https://bear.app/"})
-        self.assertEqual(h.queries, [["Bear pricing"]])
+        self.assertEqual(h.queries, [["Bear"]])
 
     async def test_product_without_a_website_is_dropped(self) -> None:
         h = Harness({LIST_URL: page("Bear is a markdown note taking app for Mac.")})

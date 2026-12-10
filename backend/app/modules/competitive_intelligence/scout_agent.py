@@ -136,7 +136,7 @@ async def discover_competitors(own: str | None, description: str, local_descript
     # only a lookup with no topic words to check leaves the product unticked (unless two sources list it).
     trusted = {key for key in names if sites[key] is not None}
     if unresolved:
-        records = await search([f"{names[key]} pricing" for key in unresolved], MAX_RESULTS_PER_QUERY)
+        records = await search([names[key] for key in unresolved], MAX_RESULTS_PER_QUERY)
         for key in unresolved:
             record = _site_record(names[key], records)
             record_text = f"{record.get('title') or ''} {record.get('snippet') or ''}" if record else ""
