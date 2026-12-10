@@ -145,13 +145,14 @@ class TestLanguageHomePage(unittest.TestCase):
 
 
 class TestScoutProfile(unittest.TestCase):
-    def test_scout_profile_is_search_only_and_not_a_round_role(self) -> None:
+    def test_scout_profile_is_read_only_and_not_a_round_role(self) -> None:
         from app.execution.agents.resolver import DEFAULT_AGENT_PROFILES
         from app.modules.competitive_intelligence.investigation_contracts import CI_ROLE_TOOLS
         from app.modules.competitive_intelligence.service import SAFE_ROLES
 
         profile = DEFAULT_AGENT_PROFILES["scout"]
-        self.assertEqual(set(profile.tool_names), {"web_search", "web_search_batch"})
+        self.assertEqual(set(profile.tool_names), {"web_search", "fetch_page"})
+        self.assertEqual(profile.mode, "tool_loop")
         self.assertEqual(profile.runtime_name, "worker")
         self.assertNotIn("scout", CI_ROLE_TOOLS)
         self.assertNotIn("scout", SAFE_ROLES)
@@ -604,6 +605,13 @@ class TestScoutProductBrief(unittest.IsolatedAsyncioTestCase):
         request = _understand("I make NoteNest. Track pricing of Notion, Obsidian and Evernote.", brief("NoteNest"))
         self.assertEqual(request.named, ["Notion", "Obsidian", "Evernote"])
         self.assertEqual(_understand(self.VI_NOTES, brief("NoteNest")).named, [])  # not "Tôi"
+
+    def test_a_colon_ends_a_sentence_so_the_answer_opener_is_not_a_rival(self) -> None:
+        prompt = ("Find my competitors please.\nAsked: What does your product do, and for whom?\n"
+                  "User's answer: It is a markdown note-taking app for Mac called Inkwell.")
+        self.assertEqual(_understand(prompt, None).named, [])
+        request = _understand(prompt, brief(None, [], "markdown note-taking app for Mac"))
+        self.assertEqual(request.named, [])
 
     def test_vietnamese_dimensions_do_not_mistake_reviews_for_prices(self) -> None:
         self.assertEqual(_dimensions("theo dõi bảng giá và tính năng của đối thủ"), ["pricing", "features"])
