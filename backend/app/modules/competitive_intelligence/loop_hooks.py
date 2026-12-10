@@ -7,11 +7,13 @@ by the existing dispatcher/worker path. Any hook failure is contained by the cal
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timezone
 from uuid import UUID, uuid4, uuid5, NAMESPACE_URL
 
 from app.execution.agents.resolver import DEFAULT_AGENT_PROFILES
 from app.execution.state import Task
+from app.modules.competitive_intelligence.business_report import change_line
 from app.modules.competitive_intelligence.investigation_contracts import (
     CoverageEntry, InvestigationQuestion, RoundScope,
 )
@@ -24,6 +26,7 @@ from app.shared.collection_scope import normalized_url, same_site
 
 
 CHANGE_EXCERPT_CHARS = 600
+logger = logging.getLogger(__name__)
 
 
 class CILoopHooks:
@@ -306,8 +309,26 @@ class CILoopHooks:
             await self.snapshots.set_promotion(run.run_id, str(comparison.source_id), run.user_id, final,
                                                datetime.now(timezone.utc))
         if comparisons:
-            await self.briefs.build_brief(UUID(scope["watchlist_id"]), UUID(scope["revision_id"]),
-                                          UUID(run.run_id), run.user_id, datetime.now(timezone.utc))
+            brief = await self.briefs.build_brief(UUID(scope["watchlist_id"]), UUID(scope["revision_id"]),
+                                                  UUID(run.run_id), run.user_id, datetime.now(timezone.utc))
+            await self._notify_price_change(run, scope, brief)
+
+    async def _notify_price_change(self, run, scope: dict, brief) -> None:
+        """Tell the owner when the brief found pricing movement; a failure never blocks completion."""
+        if self.notifications is None:
+            return
+        business = getattr(brief, "business", None)
+        changes = getattr(business, "changes", None) if business is not None else None
+        if not changes:
+            return
+        names = list(dict.fromkeys(change.product for change in changes if change.product))
+        title = ("Pricing changed: " + ", ".join(names))[:500]
+        body = "\n".join(change_line(change) for change in changes)[:1000]
+        try:
+            await self.notifications.notify(run.user_id, "price_changed", title, body,
+                                            scope.get("watchlist_id"), run.run_id)
+        except Exception as exc:  # the notification is advisory; the run already finished
+            logger.warning("Price-change notification failed; the run is unaffected: %s", exc)
 
     async def on_run_failed(self, run) -> None:
         """Tell the owner when a CI run did not finish; scheduled runs have no one watching."""

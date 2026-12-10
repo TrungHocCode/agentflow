@@ -55,6 +55,8 @@ from app.infrastructure.artifacts.snapshot_blobs import SnapshotFileStore
 from app.infrastructure.artifacts.brief_blobs import BriefFileStore
 from app.infrastructure.ci_setup_planner import OllamaSetupPlanner
 from app.modules.competitive_intelligence.scout_agent import discover_competitors
+from app.infrastructure.ci_business_analyst import LlmBusinessAnalyst
+from app.infrastructure.exchange_rates import OpenErApiRates
 from app.modules.competitive_intelligence.scout_discovery import ScoutDiscovery
 from app.modules.competitive_intelligence.service import IntelligenceService
 from app.modules.competitive_intelligence.snapshot_service import SnapshotService
@@ -172,7 +174,8 @@ def build_ci_loop_hooks(run_service: RunService) -> CILoopHooks:
     # The live loop drives domain operations (capture/compare/promote), so it needs
     # the snapshot service, not the raw repository.
     snapshots = SnapshotService(snapshot_repository)
-    briefs = BriefService(PostgresBriefRepository(), snapshot_repository, BriefFileStore(), run_service)
+    briefs = BriefService(PostgresBriefRepository(), snapshot_repository, BriefFileStore(), run_service,
+                          analyst=LlmBusinessAnalyst(), rates=OpenErApiRates())
     return CILoopHooks(snapshots, InvestigationService(PostgresInvestigationRepository(), snapshot_repository),
                        briefs, PostgresResearchRepository(), LocalArtifactStorage(),
                        agent_profiles=PostgresAgentProfileProvider(),
@@ -221,7 +224,8 @@ def build_investigation_service() -> InvestigationService:
 def build_brief_service(session: AsyncSession) -> BriefService:
     """Compose brief assembly/rendering over durable brief and snapshot storage."""
     return BriefService(PostgresBriefRepository(), PostgresSnapshotRepository(blobs=SnapshotFileStore()),
-                        BriefFileStore(), build_run_service(session))
+                        BriefFileStore(), build_run_service(session), analyst=LlmBusinessAnalyst(),
+                        rates=OpenErApiRates())
 
 
 def build_scheduling_service(session: AsyncSession | None = None) -> SchedulingService:

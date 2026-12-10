@@ -12,6 +12,7 @@ from uuid import UUID
 
 from pydantic import Field
 
+from app.modules.competitive_intelligence.business_report import BusinessReport
 from app.modules.competitive_intelligence.models import Contract
 
 BRIEF_SCHEMA_VERSION = "1"
@@ -65,6 +66,7 @@ class IntelligenceBrief(Contract):
     observed_from: datetime
     observed_to: datetime
     created_at: datetime
+    business: BusinessReport | None = None
 
 
 class BuildBriefRequest(Contract):

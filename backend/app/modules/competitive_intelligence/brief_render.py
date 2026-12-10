@@ -1,6 +1,7 @@
 """Deterministic intelligence-brief Markdown rendering; no model calls, no timestamps invented."""
 
 from app.modules.competitive_intelligence.brief_contracts import IntelligenceBrief
+from app.modules.competitive_intelligence.business_report import render_business_markdown
 
 ADVISORY_BY_OUTCOME: dict[str, list[str]] = {
     "changes_detected": ["Review each changed section against the comparison criteria before acting.",
@@ -22,6 +23,8 @@ def render_markdown(brief: IntelligenceBrief) -> str:
     lines = [f"# Competitive Intelligence Brief", "", f"Outcome: {brief.outcome}",
              f"Coverage: {brief.quality}", f"Observation window: {brief.observed_from.isoformat()} "
              f"to {brief.observed_to.isoformat()}", "", "## Summary", "", brief.summary, ""]
+    if brief.business:
+        lines.extend(["## Business view", "", render_business_markdown(brief.business), ""])
     lines.extend(["## Per-source coverage", "",
                   "| Source | Outcome | Quality | Baseline | Current | Reasons |",
                   "| --- | --- | --- | --- | --- | --- |"])

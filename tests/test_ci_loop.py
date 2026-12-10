@@ -297,6 +297,83 @@ class TestRunHook(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(args[3], "skipped")
 
 
+class TestPriceChangeNotification(unittest.IsolatedAsyncioTestCase):
+    def setUp(self) -> None:
+        self.hooks = hooks_fixture()
+        self.frozen = frozen_fixture()
+        self.run = run_fixture(self.frozen)
+
+    async def _complete_with_brief(self, brief) -> None:
+        """One unchanged-scope comparison builds the brief; availability keeps promotion out."""
+        comparison = MagicMock()
+        comparison.outcome = "unavailable"
+        comparison.source_id = next(iter(self.frozen["baselines"]))
+        comparison.current_snapshot_id = None
+        self.hooks.snapshots.list_comparisons = AsyncMock(return_value=[comparison])
+        self.hooks.snapshots.set_promotion = AsyncMock(return_value=comparison)
+        self.hooks.briefs.build_brief = AsyncMock(return_value=brief)
+        await self.hooks.on_run_completed(self.run)
+
+    def changes(self):
+        from app.modules.competitive_intelligence.business_report import FactChange
+        return [FactChange(product="Rival", plan="Pro", change="price", before="$5", after="$7"),
+                FactChange(product="Rival", plan="Student", change="added", after="$2")]
+
+    async def test_pricing_changes_notify_the_owner_once(self) -> None:
+        from app.modules.competitive_intelligence.business_report import BusinessReport
+        notifications = AsyncMock()
+        self.hooks.notifications = notifications
+        await self._complete_with_brief(SimpleNamespace(business=BusinessReport(changes=self.changes())))
+
+        notifications.notify.assert_awaited_once()
+        args = notifications.notify.await_args.args
+        self.assertEqual(args[0:2], ("owner", "price_changed"))
+        self.assertIn("Rival", args[2])
+        self.assertIn("- Rival Pro: $5 -> $7", args[3])
+        self.assertIn("- Rival Student: added at $2", args[3])
+        self.assertEqual(args[4], self.frozen["watchlist_id"])
+        self.assertEqual(args[5], self.run.run_id)
+
+    async def test_title_lists_unique_products_once(self) -> None:
+        from app.modules.competitive_intelligence.business_report import BusinessReport, FactChange
+        notifications = AsyncMock()
+        self.hooks.notifications = notifications
+        changes = self.changes() + [FactChange(product="Acme", plan="Team", change="removed", before="$9")]
+        await self._complete_with_brief(SimpleNamespace(business=BusinessReport(changes=changes)))
+        self.assertEqual(notifications.notify.await_args.args[2], "Pricing changed: Rival, Acme")
+
+    async def test_brief_without_business_or_changes_does_not_notify(self) -> None:
+        from app.modules.competitive_intelligence.business_report import BusinessReport
+        notifications = AsyncMock()
+        self.hooks.notifications = notifications
+        await self._complete_with_brief(SimpleNamespace(business=None))
+        notifications.notify.assert_not_awaited()
+        await self._complete_with_brief(SimpleNamespace(business=BusinessReport(changes=[])))
+        notifications.notify.assert_not_awaited()
+
+    async def test_failing_notify_does_not_break_run_completion(self) -> None:
+        from app.modules.competitive_intelligence.business_report import BusinessReport
+        notifications = AsyncMock()
+        notifications.notify = AsyncMock(side_effect=RuntimeError("notification store is down"))
+        self.hooks.notifications = notifications
+        await self._complete_with_brief(SimpleNamespace(business=BusinessReport(changes=self.changes())))
+        self.hooks.briefs.build_brief.assert_awaited_once()
+        notifications.notify.assert_awaited_once()
+
+    async def test_missing_notification_service_is_harmless(self) -> None:
+        from app.modules.competitive_intelligence.business_report import BusinessReport
+        self.assertIsNone(self.hooks.notifications)
+        await self._complete_with_brief(SimpleNamespace(business=BusinessReport(changes=self.changes())))
+        self.hooks.briefs.build_brief.assert_awaited_once()
+
+
+class TestNotificationKindContract(unittest.TestCase):
+    def test_price_changed_is_an_allowed_kind(self) -> None:
+        from typing import get_args
+        from app.modules.competitive_intelligence.schedule_contracts import NotificationKind
+        self.assertIn("price_changed", get_args(NotificationKind))
+
+
 class TestObserverPlumbing(unittest.IsolatedAsyncioTestCase):
     def service(self, task_observers=None, run_observers=None) -> RunService:
         return RunService(MagicMock(), MagicMock(), MagicMock(), task_observers=task_observers,
