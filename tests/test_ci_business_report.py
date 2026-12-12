@@ -230,6 +230,26 @@ class TestVerifyPointsAndPayload(unittest.TestCase):
         self.assertEqual(verify_points(draft, self.payload), [good])
         self.assertEqual(len(verify_points(RoleDraft(points=[good] * 6), self.payload)), 4)
 
+    def test_points_claiming_a_change_are_dropped_when_changes_are_empty(self) -> None:
+        payload = facts_payload("Mine", "Notes app", self.facts, [])
+        kept = RolePoint(competitor="Obsidian", fact="Sync $5 USD",
+                         meaning="The $5 USD price is fair, especially for new users.")
+        draft = RoleDraft(points=[
+            RolePoint(competitor="Obsidian", fact="Sync $5 USD",
+                      meaning="Obsidian introduced a new Catalyst plan."),
+            RolePoint(competitor="Obsidian", fact="Sync $5 USD",
+                      meaning="Obsidian now offers a Publish plan."),
+            RolePoint(competitor="Obsidian", fact="Sync $5 USD",
+                      meaning="The free plan remains unchanged."),
+            kept,
+        ])
+        self.assertEqual(verify_points(draft, payload), [kept])
+
+    def test_points_claiming_a_change_are_kept_when_changes_exist(self) -> None:
+        point = RolePoint(competitor="Obsidian", fact="Sync $5 USD",
+                          meaning="Obsidian raised its price to $5 USD.")
+        self.assertEqual(verify_points(RoleDraft(points=[point]), self.payload), [point])
+
     def test_meaning_number_must_match_a_whole_number_token(self) -> None:
         facts = [ProductFacts(product="Craft Plus", kind="competitor", has_free_plan=False, plans=[
             PlanRow(name="Craft Plus", price="₫124,500", billing="", features=[])])]
