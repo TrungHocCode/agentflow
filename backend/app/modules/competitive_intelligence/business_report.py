@@ -28,6 +28,16 @@ SYMBOL_CODES = (("$", "USD"), ("€", "EUR"), ("£", "GBP"), ("¥", "JPY"),
 PRICE_RANGE = re.compile(r"\d\s*[-–—]\s*\d")
 AMOUNT = re.compile(r"\d+(?:[.,]\d+)*")
 
+# A baseline run compares nothing, so any claimed change is invented by the model.
+_CHANGE_CLAIM = re.compile(
+    r"\b(?:introduc(?:e|es|ed|ing)|launch(?:es|ed|ing)?|newly|recently|no\s+longer|unchanged"
+    r"|now\s+(?:offers|includes|has|costs|charges|supports)"
+    r"|new\s+(?:plans?|tiers?|options?|features?|pricing|prices?)"
+    r"|(?:added|adds)\s+a"
+    r"|(?:raised|lowered|increased|decreased|cut|dropped|changed|reduced)\s+(?:\w+\s+){0,2}?(?:prices?|pricing))\b",
+    re.IGNORECASE,
+)
+
 
 def _price_currency(price: str) -> str | None:
     """Return the currency code named by the price, if any; an explicit code wins."""
@@ -322,9 +332,12 @@ def verify_points(draft: RoleDraft, payload: dict) -> list[RolePoint]:
     text = json.dumps(payload, ensure_ascii=False)
     text_numbers = set(_numbers(text))
     competitors = {str(entry.get("name", "")).strip().casefold() for entry in payload.get("competitors", [])}
+    baseline = not payload.get("changes")
     points: list[RolePoint] = []
     for point in draft.points:
         if point.competitor.strip().casefold() not in competitors:
+            continue
+        if baseline and (_CHANGE_CLAIM.search(point.fact) or _CHANGE_CLAIM.search(point.meaning)):
             continue
         if not _numbers_present(point.fact, text_numbers) or not _numbers_present(point.meaning, text_numbers):
             continue
