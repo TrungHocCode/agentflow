@@ -11,7 +11,7 @@ import requests
 from app.core.config import settings
 from app.execution.tools import web_search_tool
 from app.execution.tools.cache import clear_cache
-from app.execution.tools.web_search_tool import BRAVE_SEARCH_URL, TAVILY_SEARCH_URL, web_search
+from app.execution.tools.web_search_tool import BRAVE_SEARCH_URL, web_search
 
 DUCKDUCKGO_PAGE = (
     '<div class="result__body"><a class="result__a" href="https://fallback.example/">Fallback</a>'
@@ -30,7 +30,7 @@ class TestBraveProvider(unittest.TestCase):
     def setUp(self) -> None:
         clear_cache()
         self.addCleanup(clear_cache)
-        for name, value in (("BRAVE_SEARCH_API_KEY", "test-key"), ("TAVILY_API_KEY", "")):
+        for name, value in (("BRAVE_SEARCH_API_KEY", "test-key"), ("SEARXNG_BASE_URL", "")):
             patcher = patch.object(settings, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -100,41 +100,95 @@ class TestBraveProvider(unittest.TestCase):
         get.assert_called_once()
 
 
-class TestTavilyProvider(unittest.TestCase):
+def searxng_response(payload: object, status_code: int = 200) -> MagicMock:
+    response = MagicMock(status_code=status_code)
+    response.json.return_value = payload
+    return response
+
+
+class TestSearxngProvider(unittest.TestCase):
     def setUp(self) -> None:
         clear_cache()
         self.addCleanup(clear_cache)
-        for name, value in (("BRAVE_SEARCH_API_KEY", ""), ("TAVILY_API_KEY", "tvly-test")):
+        for name, value in (("SEARXNG_BASE_URL", "http://searxng.test:8080"), ("BRAVE_SEARCH_API_KEY", "")):
             patcher = patch.object(settings, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
+        post = patch.object(web_search_tool.requests, "post", return_value=MagicMock(
+            status_code=200, text=DUCKDUCKGO_PAGE, content=DUCKDUCKGO_PAGE.encode()))
+        self.ddg = post.start()
+        self.addCleanup(post.stop)
 
-    def search(self) -> dict:
-        return json.loads(web_search.invoke({"query": "craft pricing", "max_results": 2}))
+    def search(self, query: str = "notion pricing") -> dict:
+        return json.loads(web_search.invoke({"query": query, "max_results": 2}))
 
-    def test_uses_tavily_with_a_bearer_key(self) -> None:
+    def test_uses_searxng_with_json_format_and_drops_bad_schemes(self) -> None:
         payload = {"results": [
-            {"title": "Craft Pricing", "url": "https://www.craft.do/pricing", "content": "Plus $5", "score": 0.9},
-            {"title": "Bad", "url": "javascript:alert(1)", "content": "x"},
+            {"title": "Notion &amp; Pricing", "url": "https://www.notion.com/pricing",
+             "content": "Plans for <strong>teams</strong>"},
+            {"title": "Bad scheme", "url": "ftp://notion.com/", "content": "x"},
+            {"title": "Second", "url": "https://notion.com/b", "content": "b"},
+            {"title": "Over the limit", "url": "https://notion.com/c", "content": "c"},
         ]}
-        with patch.object(web_search_tool.requests, "post", return_value=brave_response(payload)) as post:
+        with patch.object(web_search_tool.requests, "get", return_value=searxng_response(payload)) as get:
             result = self.search()
-        self.assertEqual(post.call_args.args[0], TAVILY_SEARCH_URL)
-        self.assertEqual(post.call_args.kwargs["headers"]["Authorization"], "Bearer tvly-test")
-        self.assertEqual(post.call_args.kwargs["json"],
-                         {"query": "craft pricing", "max_results": 2, "search_depth": "basic"})
-        self.assertEqual(result["data"]["results"], [
-            {"rank": 1, "title": "Craft Pricing", "url": "https://www.craft.do/pricing", "snippet": "Plus $5"},
-        ])
-        self.assertEqual(result["metadata"]["parser"], "agentflow_tavily_api_v1")
-        self.assertNotIn("tvly-test", json.dumps(result))
 
-    def test_falls_back_to_duckduckgo_when_tavily_fails(self) -> None:
-        ddg = MagicMock(status_code=200, text=DUCKDUCKGO_PAGE, content=DUCKDUCKGO_PAGE.encode())
-        with patch.object(web_search_tool.requests, "post", side_effect=[brave_response({}, 432), ddg]) as post:
+        self.assertEqual(get.call_args.args[0], "http://searxng.test:8080/search")
+        self.assertEqual(get.call_args.kwargs["params"], {"q": "notion pricing", "format": "json"})
+        self.assertTrue(result["ok"])
+        self.assertEqual(result["data"]["results"], [
+            {"rank": 1, "title": "Notion & Pricing", "url": "https://www.notion.com/pricing",
+             "snippet": "Plans for teams"},
+            {"rank": 2, "title": "Second", "url": "https://notion.com/b", "snippet": "b"},
+        ])
+        self.assertEqual(result["metadata"]["parser"], "agentflow_searxng_v1")
+        self.ddg.assert_not_called()
+
+    def test_tolerates_a_trailing_slash_in_the_base_url(self) -> None:
+        payload = {"results": [{"title": "A", "url": "https://a.example/", "content": "a"}]}
+        with patch.object(settings, "SEARXNG_BASE_URL", "http://searxng.test:8080/"), \
+                patch.object(web_search_tool.requests, "get", return_value=searxng_response(payload)) as get:
             result = self.search()
-        self.assertEqual(post.call_count, 2)
+        self.assertEqual(get.call_args.args[0], "http://searxng.test:8080/search")
+        self.assertEqual(result["data"]["results"][0]["url"], "https://a.example/")
+
+    def test_searxng_is_preferred_over_brave_when_both_are_configured(self) -> None:
+        payload = {"results": [{"title": "From SearXNG", "url": "https://searxng.example/", "content": "x"}]}
+        with patch.object(settings, "BRAVE_SEARCH_API_KEY", "brave-key"), \
+                patch.object(web_search_tool.requests, "get", return_value=searxng_response(payload)) as get:
+            result = self.search()
+        self.assertEqual(get.call_count, 1)
+        self.assertEqual(get.call_args.args[0], "http://searxng.test:8080/search")
+        self.assertEqual(result["metadata"]["parser"], "agentflow_searxng_v1")
+        self.assertEqual(result["data"]["results"][0]["url"], "https://searxng.example/")
+        self.ddg.assert_not_called()
+
+    def test_falls_back_to_duckduckgo_when_searxng_cannot_answer(self) -> None:
+        failures = {
+            "rate limited": searxng_response({}, 429),
+            "empty results": searxng_response({"results": []}),
+            "no results key": searxng_response({}),
+            "unexpected shape": searxng_response({"results": "not-a-list"}),
+        }
+        for name, response in failures.items():
+            with self.subTest(name), patch.object(web_search_tool.requests, "get", return_value=response):
+                clear_cache()
+                self.ddg.reset_mock()
+                with self.assertLogs(web_search_tool.logger, level="WARNING") as logs:
+                    result = self.search("hidden query terms")
+                self.ddg.assert_called_once()
+                self.assertEqual(result["data"]["results"][0]["url"], "https://fallback.example/")
+                warning = "\n".join(logs.output)
+                self.assertIn("agentflow_searxng_v1", warning)
+                self.assertNotIn("hidden query terms", warning)
+
+    def test_falls_back_when_searxng_is_unreachable(self) -> None:
+        with patch.object(web_search_tool.requests, "get", side_effect=requests.ConnectionError("down")), \
+                self.assertLogs(web_search_tool.logger, level="WARNING") as logs:
+            result = self.search("hidden query terms")
         self.assertEqual(result["data"]["results"][0]["url"], "https://fallback.example/")
+        self.ddg.assert_called_once()
+        self.assertNotIn("hidden query terms", "\n".join(logs.output))
 
 
 if __name__ == "__main__":

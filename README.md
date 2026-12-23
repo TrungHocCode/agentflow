@@ -172,7 +172,7 @@ If PowerShell blocks environment activation, use the Python executable directly 
 The sample configuration expects PostgreSQL on port `5433` and Redis on `6379`:
 
 ```powershell
-docker compose up -d postgres redis
+docker compose up -d postgres redis searxng
 ```
 
 Apply database migrations and seed the default catalog:
@@ -272,11 +272,11 @@ Static fetching can work without browser fallback. Browser rendering is bounded 
 
 ### Web search
 
-Setup discovery and research use DuckDuckGo's unauthenticated HTML page by default. It can refuse requests from an IP for long periods; search then pauses DuckDuckGo for five minutes, discovery reports the failure, does not spend a round, and products and URLs can still be entered by hand. For dependable search, set `BRAVE_SEARCH_API_KEY` (a [Brave Search API](https://brave.com/search/api/) key) and/or `TAVILY_API_KEY` (a [Tavily](https://tavily.com) key) on the API and worker. Brave is tried first, then Tavily, and DuckDuckGo remains the fallback. Queries go to the configured provider, so check its current pricing and attribution terms.
+Setup discovery and research use the self-hosted SearXNG service first, then the Brave Search API when `BRAVE_SEARCH_API_KEY` is set, and fall back to DuckDuckGo's unauthenticated HTML page. Set `SEARXNG_BASE_URL` (for example `http://127.0.0.1:8888`) on the API and worker; SearXNG forwards queries to the engines configured in `docker/searxng/settings.yml`, so check those engines' terms and availability. DuckDuckGo can refuse requests from an IP for long periods; search then pauses DuckDuckGo for five minutes, discovery reports the failure, does not spend a round, and products and URLs can still be entered by hand.
 
 ## Run with Docker Compose
 
-The Compose stack includes the frontend, API, worker, PostgreSQL, Redis, database initialization, and MongoDB/Mongo Express development services:
+The Compose stack includes the frontend, API, worker, PostgreSQL, Redis, SearXNG, database initialization, and MongoDB/Mongo Express development services:
 
 ```powershell
 Copy-Item .env.example .env
