@@ -1,7 +1,8 @@
-"""Structured web search: keyed Brave or Tavily APIs when configured, DuckDuckGo HTML otherwise."""
+"""Structured web search: self-hosted SearXNG, keyed Brave API, DuckDuckGo HTML fallback."""
 
 from __future__ import annotations
 
+import logging
 import re
 from html import unescape
 from html.parser import HTMLParser
@@ -21,8 +22,8 @@ from app.execution.tools.network_policy import MAX_TRANSIENT_ATTEMPTS, transient
 
 SEARCH_URL = "https://html.duckduckgo.com/html/"
 BRAVE_SEARCH_URL = "https://api.search.brave.com/res/v1/web/search"
-TAVILY_SEARCH_URL = "https://api.tavily.com/search"
 _MARKUP = re.compile(r"<[^>]+>")
+logger = logging.getLogger(__name__)
 SEARCH_TIMEOUT = (5, 12)
 MAX_SEARCH_RESPONSE_BYTES = 2 * 1024 * 1024
 # DuckDuckGo keeps refusing an IP (HTTP 202/429) for minutes once it starts; asking again only
@@ -152,14 +153,14 @@ def _brave_results(query: str, max_results: int) -> list[dict[str, str | int]]:
     return _ranked(records, "description", max_results)
 
 
-def _tavily_results(query: str, max_results: int) -> list[dict[str, str | int]]:
-    """Return ranked Tavily results, or nothing so the caller can fall back to the next provider."""
+def _searxng_results(query: str, max_results: int) -> list[dict[str, str | int]]:
+    """Return ranked SearXNG results, or nothing so the caller can use the next provider."""
 
+    endpoint = settings.SEARXNG_BASE_URL.rstrip("/") + "/search"
     try:
-        response = requests.post(
-            TAVILY_SEARCH_URL,
-            headers={"Authorization": f"Bearer {settings.TAVILY_API_KEY}"},
-            json={"query": query, "max_results": max_results, "search_depth": "basic"},
+        response = requests.get(
+            endpoint,
+            params={"q": query, "format": "json"},
             timeout=SEARCH_TIMEOUT,
         )
         if response.status_code != 200:
@@ -191,7 +192,7 @@ def _ddg_refused(retry_after: int, started: float, status_code: int | None = Non
         code="search_rate_limited",
         message=(
             f"DuckDuckGo is refusing searches from this server; searching pauses for about {retry_after}s. "
-            "Set TAVILY_API_KEY or BRAVE_SEARCH_API_KEY for dependable search."
+            "Set SEARXNG_BASE_URL or BRAVE_SEARCH_API_KEY for dependable search."
         ),
         retryable=True,
         tool_name="web_search",
@@ -220,26 +221,32 @@ def web_search(query: str, max_results: int = 5) -> str:
     if isinstance(cached_result, str):
         return cached_result
 
-    # Keyed providers first, in order; DuckDuckGo stays the keyless fallback.
-    for key, fetch, endpoint, parser in (
-        (settings.BRAVE_SEARCH_API_KEY, _brave_results, BRAVE_SEARCH_URL, "agentflow_brave_api_v1"),
-        (settings.TAVILY_API_KEY, _tavily_results, TAVILY_SEARCH_URL, "agentflow_tavily_api_v1"),
+    # Configured providers first, in order; DuckDuckGo stays the keyless fallback.
+    searxng_endpoint = (
+        settings.SEARXNG_BASE_URL.rstrip("/") + "/search" if settings.SEARXNG_BASE_URL else ""
+    )
+    for configured, fetch, endpoint, parser in (
+        (bool(settings.SEARXNG_BASE_URL), _searxng_results, searxng_endpoint, "agentflow_searxng_v1"),
+        (bool(settings.BRAVE_SEARCH_API_KEY), _brave_results, BRAVE_SEARCH_URL, "agentflow_brave_api_v1"),
     ):
-        keyed_results = fetch(normalized_query, max_results) if key else []
-        if keyed_results:
+        if not configured:
+            continue
+        provider_results = fetch(normalized_query, max_results)
+        if provider_results:
             result = success_result(
-                {"query": normalized_query, "results": keyed_results},
+                {"query": normalized_query, "results": provider_results},
                 tool_name="web_search",
                 source=SourceMetadata(requested_url=endpoint, final_url=endpoint, status_code=200,
                                       content_type="application/json"),
                 metadata={
                     "duration_ms": round((perf_counter() - started) * 1000),
-                    "result_count": len(keyed_results),
+                    "result_count": len(provider_results),
                     "parser": parser,
                 },
             ).to_json()
             set_cached(cache_key, result)
             return result
+        logger.warning("Search provider %s returned no results; trying the next provider.", parser)
 
     global _ddg_paused_until
     if monotonic() < _ddg_paused_until:

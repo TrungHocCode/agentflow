@@ -86,10 +86,10 @@ class Settings(BaseSettings):
     # the operator explicitly accepts that risk for this deployment.
     ENABLE_UNSANDBOXED_PYTHON_EXECUTION: bool = False
     ENABLE_EXTERNAL_SIDE_EFFECT_TOOLS: bool = False
-    # Optional keyed search; without it, search uses the unauthenticated DuckDuckGo HTML page,
-    # which can refuse requests from an IP for long periods.
+    # Optional search providers; SearXNG and Brave are tried before the unauthenticated DuckDuckGo
+    # HTML page, which can refuse requests from an IP for long periods.
     BRAVE_SEARCH_API_KEY: str = ""
-    TAVILY_API_KEY: str = ""
+    SEARXNG_BASE_URL: str = ""
     # One setup wizard pass spends two rounds; failed and empty searches are refunded.
     CI_SCOUT_ROUNDS_PER_DAY: int = Field(default=10, ge=1, le=1000)
     # Let the Supervisor choose the next action at CI run decision points; off keeps code-planned rounds.
