@@ -16,6 +16,8 @@ from app.modules.competitive_intelligence.business_report import (
 
 logger = logging.getLogger(__name__)
 PRICING_TIMEOUT_SECONDS = 60
+# One page with five plans of five features passed 1024 tokens.
+PRICING_OUTPUT_TOKENS = 2048
 SECTION_TIMEOUT_SECONDS = 45
 REVIEW_TIMEOUT_SECONDS = 45
 MAX_PAGE_CHARS = 6000
@@ -58,7 +60,8 @@ class LlmBusinessAnalyst:
         """Read one pricing page into fixed fields; None when the model cannot answer."""
         message = [SystemMessage(content=PRICING_SYSTEM), HumanMessage(content=page[:MAX_PAGE_CHARS])]
         try:
-            model = get_llm(purpose=InferencePurpose.PLANNER, temperature=0)
+            model = get_llm(purpose=InferencePurpose.PLANNER, temperature=0,
+                            max_output_tokens=PRICING_OUTPUT_TOKENS)
             result = await asyncio.wait_for(
                 model.with_structured_output(PricingFacts).ainvoke(message), timeout=PRICING_TIMEOUT_SECONDS)
             return result if isinstance(result, PricingFacts) else PricingFacts.model_validate(result)

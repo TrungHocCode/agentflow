@@ -6,12 +6,14 @@ import tempfile
 import unittest
 from datetime import datetime, timezone
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 from uuid import uuid4
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "backend")))
 
+from app.execution.model_router import InferencePurpose
 from app.infrastructure.artifacts.brief_blobs import BriefFileStore
+from app.infrastructure.ci_business_analyst import LlmBusinessAnalyst
 from app.modules.competitive_intelligence.brief_contracts import IntelligenceBrief
 from app.modules.competitive_intelligence.brief_render import render_markdown
 from app.modules.competitive_intelligence.brief_service import BriefService
@@ -578,6 +580,17 @@ class TestBriefRoundTrip(unittest.TestCase):
                                   created_at=NOW, business=business)
         dumped = brief.model_dump(mode="json")
         self.assertEqual(IntelligenceBrief(**dumped), brief)
+
+
+class TestPricingExtractionTokens(unittest.IsolatedAsyncioTestCase):
+    async def test_extract_pricing_passes_larger_output_limit(self) -> None:
+        facts = pricing("$4 USD")
+        model = MagicMock()
+        model.with_structured_output.return_value.ainvoke = AsyncMock(return_value=facts)
+        with patch("app.infrastructure.ci_business_analyst.get_llm", return_value=model) as get_llm:
+            result = await LlmBusinessAnalyst().extract_pricing("Sync $4 USD")
+        self.assertEqual(result, facts)
+        get_llm.assert_called_once_with(purpose=InferencePurpose.PLANNER, temperature=0, max_output_tokens=2048)
 
 
 if __name__ == "__main__":

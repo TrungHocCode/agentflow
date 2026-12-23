@@ -52,6 +52,8 @@ VIETNAMESE_QUERY_TERMS: dict[str, str] = {
 }
 # These sites host hundreds of products; "Apple Notes" on apple.com is not a site Scout can track.
 _PLATFORM_DOMAINS = {"amazon.com", "apple.com", "facebook.com", "google.com", "meta.com", "microsoft.com"}
+_SITE_PREFIXES = ("get", "try", "use", "join")
+_SITE_SUFFIXES = ("app", "hq")
 _DIMENSION_KEYWORDS: dict[str, tuple[str, ...]] = {
     # Vietnamese phrases avoid a bare "giá", which also appears in "đánh giá" (to review).
     "pricing": ("pricing", "price", "plans", "cost", "bảng giá", "giá của", "giá cả", "mức giá", "giá bán",
@@ -101,7 +103,7 @@ _OWNERSHIP = re.compile(
     r"phát triển|xây dựng|có|kinh doanh)\b|của\s+(?:tôi|mình|chúng tôi)\b|\btên là\b", re.IGNORECASE)
 MAX_OWN_PRODUCT_WORDS = 4
 _HEADING = re.compile(r"^#{1,4}\s+(.+)$")
-_LIST_NUMBER = re.compile(r"^(?:#?\d{1,2}[.):]?|No\.\s*\d{1,2})\s+")
+_LIST_NUMBER = re.compile(r"^(?:#?\d{1,2}(?:\.\d{1,2})*[.):]?|No\.\s*\d{1,2})\s+")
 # Headings in "best X" articles that are sections, not products. Unverified names are dropped later anyway.
 _SECTION_FIRST_WORDS = {
     "about", "alternatives", "are", "best", "bottom", "can", "comments", "comparison", "conclusion", "cons",
@@ -333,6 +335,15 @@ def _listed_names(markdown: str) -> list[str]:
     return names
 
 
+def _site_variant(label: str, wanted: str) -> bool:
+    """True when the label is the name plus one common prefix or suffix ("Joplin" -> joplinapp.org)."""
+    # Short names ("Bear") would match unrelated sites such as getbear.com.
+    if len(wanted) < 5:
+        return False
+    return any(label == prefix + wanted for prefix in _SITE_PREFIXES) or any(
+        label == wanted + suffix for suffix in _SITE_SUFFIXES)
+
+
 def _site_record(name: str, records: list[dict[str, Any]]) -> dict[str, Any] | None:
     """First result plausibly on the product's own site: name, part of it, or first word plus full name."""
     wanted = _compact(name)
@@ -341,7 +352,8 @@ def _site_record(name: str, records: list[dict[str, Any]]) -> dict[str, Any] | N
     for record in records:
         domain = _registrable_domain(str(record.get("url") or ""))
         label = _compact(domain.split(".")[0]) if domain else ""
-        if label and (label == wanted or (len(label) >= 4 and label in wanted and domain not in _PLATFORM_DOMAINS)):
+        if label and (label == wanted or (len(label) >= 4 and label in wanted and domain not in _PLATFORM_DOMAINS)
+                      or (domain not in _PLATFORM_DOMAINS and _site_variant(label, wanted))):
             return record
         # "iA Writer" on ia.net: the first word is the label and the page names the whole product.
         text = _compact(f"{record.get('title') or ''} {record.get('snippet') or ''}")
