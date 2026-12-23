@@ -37,6 +37,14 @@ class TestLlmProvider(unittest.TestCase):
         with patch.object(settings, "LLM_PROVIDER", "llamacpp"), patch.object(settings, "LLM_THINKING", False):
             self.assertEqual(get_llm().extra_body, {"chat_template_kwargs": {"enable_thinking": False}})
 
+    def test_output_token_override_reaches_both_providers(self) -> None:
+        with patch.object(settings, "LLM_PROVIDER", "llamacpp"), patch.object(settings, "LLM_THINKING", None):
+            self.assertEqual(get_llm().max_tokens, settings.LLM_OUTPUT_TOKENS)
+            self.assertEqual(get_llm(max_output_tokens=2048).max_tokens, 2048)
+        with patch.object(settings, "LLM_PROVIDER", "ollama"):
+            self.assertEqual(get_llm().num_predict, settings.LLM_OUTPUT_TOKENS)
+            self.assertEqual(get_llm(max_output_tokens=2048).num_predict, 2048)
+
 
 class TestProbePerProvider(unittest.TestCase):
     @staticmethod

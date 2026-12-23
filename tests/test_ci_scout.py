@@ -294,11 +294,12 @@ class TestScoutStageA(unittest.IsolatedAsyncioTestCase):
             "## 1. TMetric", "### Why agencies choose TMetric", "## 2. ClickUp", "### Key features",
             "### Bear Notes", "#### Best for", "#### Not ideal if", "### Simplicity + Cross Linking",
             "### Non-proprietary format", "#### Team fit", "### iA Writer", "### Things 3", "## 6. Monday.com",
+            "## 6.2. KiotViet",
             "### Craft: docs that look great", "### Obsidian (free for personal use)", "Plain paragraph",
             "## 2. ClickUp",
         ])
         self.assertEqual(_listed_names(markdown), ["TMetric", "ClickUp", "Bear Notes", "iA Writer", "Things 3",
-                                                   "Monday.com", "Craft", "Obsidian"])
+                                                   "Monday.com", "KiotViet", "Craft", "Obsidian"])
 
     def test_product_site_must_match_the_name(self) -> None:
         def records(*domains):
@@ -310,6 +311,11 @@ class TestScoutStageA(unittest.IsolatedAsyncioTestCase):
         # A multi-word name may sit on its first word's domain when the page names the whole product.
         self.assertEqual(_site_of("iA Writer", [{"url": "https://ia.net/writer/pricing",
                                                  "title": "iA Writer – Pricing"}]), "ia.net")
+        # One common prefix or suffix on the domain label still belongs to the product.
+        self.assertEqual(_site_of("Joplin", records("joplinapp.org")), "joplinapp.org")
+        self.assertEqual(_site_of("UpNote", records("getupnote.com")), "getupnote.com")
+        self.assertIsNone(_site_of("Bear", records("getbear.com")))
+        self.assertIsNone(_site_of("Notion", records("notionfans.com")))
         self.assertIsNone(_site_of("Jira", records("atlassian.com", "trustradius.com")))
         # Platforms host many products; their root site is not "Apple Notes".
         self.assertIsNone(_site_of("Apple Notes", records("apple.com")))

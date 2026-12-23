@@ -89,12 +89,14 @@ def get_llm(
     temperature: float = 0.7,
     base_url: Optional[str] = None,
     model_name_override: Optional[str] = None,
+    max_output_tokens: Optional[int] = None,
 ) -> BaseChatModel:
     """
     Instantiate the chat model assigned to an internal inference purpose on the configured provider.
     """
     model = model_name_override or model_name_for(purpose)
     url = base_url or model_server_base_url()
+    output_tokens = max_output_tokens if max_output_tokens is not None else settings.LLM_OUTPUT_TOKENS
 
     if settings.LLM_PROVIDER == "llamacpp":
         try:
@@ -110,7 +112,7 @@ def get_llm(
             temperature=temperature,
             base_url=url,
             api_key=settings.LLAMACPP_API_KEY,
-            max_tokens=settings.LLM_OUTPUT_TOKENS,
+            max_tokens=output_tokens,
             extra_body=extra_body,
         )
 
@@ -124,6 +126,6 @@ def get_llm(
         temperature=temperature,
         base_url=url,
         num_ctx=settings.LLM_CONTEXT_TOKENS,
-        num_predict=settings.LLM_OUTPUT_TOKENS,
+        num_predict=output_tokens,
         reasoning=settings.LLM_THINKING,
     )
