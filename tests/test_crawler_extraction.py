@@ -128,7 +128,7 @@ class TestPricingRender(unittest.TestCase):
         self.assertTrue(pricing_page_without_prices("https://example.com/compare-plans", "Starter plan"))
         self.assertFalse(pricing_page_without_prices(
             "https://example.com/compare-plans", "Starter ₫62,766 / month, Pro ₫99,000, Team ₫150,000"))
-        # Two prices on a pricing page are a fragment of the plan table (Airtable kept 2 of 21).
+        # Two prices on a pricing page are a fragment of the plan table (Airtable kept 2 of 19).
         self.assertTrue(pricing_page_without_prices("https://example.com/pricing", "Add-on $5. Seats from $10."))
         self.assertFalse(pricing_page_without_prices("https://example.com/blog", "Starter plan"))
 

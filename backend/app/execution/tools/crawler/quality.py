@@ -71,7 +71,7 @@ def looks_client_rendered(html: str) -> bool:
 def pricing_page_without_prices(url: str, text: str) -> bool:
     """A pricing URL whose text shows almost no prices usually renders its prices with JavaScript.
 
-    Measured: Airtable's static text kept 2 prices of a plan table that rendered 21.
+    Measured: Airtable's static text kept 2 prices of a plan table that rendered 19.
     """
 
     if not PRICING_PATH.search(urlparse(url).path):
