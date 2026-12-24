@@ -126,8 +126,30 @@ class TestPricingRender(unittest.TestCase):
 
     def test_detects_pricing_url_without_prices(self) -> None:
         self.assertTrue(pricing_page_without_prices("https://example.com/compare-plans", "Starter plan"))
-        self.assertFalse(pricing_page_without_prices("https://example.com/compare-plans", "Starter ₫62,766 / month"))
+        self.assertFalse(pricing_page_without_prices(
+            "https://example.com/compare-plans", "Starter ₫62,766 / month, Pro ₫99,000, Team ₫150,000"))
+        # Two prices on a pricing page are a fragment of the plan table (Airtable kept 2 of 19).
+        self.assertTrue(pricing_page_without_prices("https://example.com/pricing", "Add-on $5. Seats from $10."))
         self.assertFalse(pricing_page_without_prices("https://example.com/blog", "Starter plan"))
+
+    def test_server_rendered_pricing_page_with_few_prices_is_rendered_and_prices_win(self) -> None:
+        # No app-shell markers, plenty of text, but only one price until the browser runs.
+        html = ("<html><head><title>Pricing</title></head><body><main><h1>Pricing</h1>"
+                + "".join(f"<p>Plan detail {index}: build apps, automate work and share views with your "
+                          f"team in one place.</p>" for index in range(12))
+                + "<p>Extra storage $5.</p></main></body></html>")
+        static = MagicMock(status_code=200, headers={"content-type": "text/html; charset=utf-8"},
+                           content=html.encode(), text=html, url="https://example.com/pricing")
+        rendered_html = html.replace("<main>", "<main><p>Free $0. Team $20 per seat. Business $45 per seat.</p>")
+        rendered = RenderedPage(html=rendered_html, final_url="https://example.com/pricing",
+                                status_code=200, duration_ms=5)
+        with patch.object(orchestrator.requests, "get", return_value=static), \
+                patch.object(orchestrator, "render_page", return_value=rendered) as render:
+            result = json.loads(orchestrator.crawl_url("https://example.com/pricing", "auto",
+                                                       extract_page=_extract_page))
+        render.assert_called_once()
+        self.assertEqual(result["metadata"]["engine"], "browser")
+        self.assertIn("$45", result["data"]["text"])
 
     def test_client_rendered_pricing_page_without_prices_is_rendered(self) -> None:
         static = MagicMock(status_code=200, headers={"content-type": "text/html; charset=utf-8"},
