@@ -247,6 +247,33 @@ class TestVerifyPointsAndPayload(unittest.TestCase):
         ])
         self.assertEqual(verify_points(draft, payload), [kept])
 
+    def test_points_stating_own_product_facts_are_dropped_when_own_pricing_is_unknown(self) -> None:
+        payload = facts_payload("TaskFlow", "Task app", self.facts, self.changes)
+        kept = [
+            RolePoint(competitor="Obsidian", fact="Sync $5 USD",
+                      meaning="TaskFlow should confirm whether it offers a free plan before matching this."),
+            RolePoint(competitor="Obsidian", fact="Sync $5 USD",
+                      meaning="Obsidian offers a free plan, so buyers may compare it with TaskFlow."),
+            RolePoint(competitor="Obsidian", fact="Sync $5 USD",
+                      meaning="Our product's pricing is unknown; the team should check it."),
+        ]
+        draft = RoleDraft(points=[
+            RolePoint(competitor="Obsidian", fact="Sync $5 USD",
+                      meaning="TaskFlow lacks a clearly defined free tier. This makes Obsidian more attractive."),
+            RolePoint(competitor="Obsidian", fact="Sync $5 USD",
+                      meaning="Your product does not offer sync, so users choose Obsidian."),
+            RolePoint(competitor="Obsidian", fact="Sync $5 USD", meaning="We are cheaper than $5 USD."),
+            *kept,
+        ])
+        self.assertEqual(verify_points(draft, payload), kept)
+
+    def test_own_product_statements_are_left_to_the_reviewer_when_own_pricing_is_known(self) -> None:
+        facts = self.facts + [ProductFacts(product="TaskFlow", kind="own", has_free_plan=True, plans=[
+            PlanRow(name="Free", price="Free", billing="", features=[])])]
+        payload = facts_payload("TaskFlow", "Task app", facts, self.changes)
+        point = RolePoint(competitor="Obsidian", fact="Sync $5 USD", meaning="TaskFlow offers a free plan.")
+        self.assertEqual(verify_points(RoleDraft(points=[point]), payload), [point])
+
     def test_points_claiming_a_change_are_kept_when_changes_exist(self) -> None:
         point = RolePoint(competitor="Obsidian", fact="Sync $5 USD",
                           meaning="Obsidian raised its price to $5 USD.")
