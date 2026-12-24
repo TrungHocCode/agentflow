@@ -37,6 +37,24 @@ _CHANGE_CLAIM = re.compile(
     r"|(?:raised|lowered|increased|decreased|cut|dropped|changed|reduced)\s+(?:\w+\s+){0,2}?(?:prices?|pricing))\b",
     re.IGNORECASE,
 )
+# With no own pricing facts, any statement of what the user's product offers, costs or lacks is invented.
+_OWN_CLAIM_VERB = (
+    r"(?:lacks?|lacking|is\s+missing|misses|offers?|includes?|provides?|costs?|charges?|is\s+priced"
+    r"|(?:does\s+not|doesn't|do\s+not|don't)\s+(?:offer|have|include|provide|support)|has\s+no|have\s+no"
+    r"|(?:is|are)\s+(?:cheaper|pricier|more\s+expensive|more\s+affordable|free))\b"
+)
+_HEDGE = re.compile(r"\b(?:should|could|may|might|if|whether|consider|confirm|check|verify|unknown|unclear)\b",
+                    re.IGNORECASE)
+_SENTENCE_END = re.compile(r"(?<=[.!?;])\s+")
+
+
+def _own_claim(text: str, own_name: str) -> bool:
+    """True when a sentence states as fact what the user's own product offers, costs or lacks."""
+    names = [r"(?:the\s+)?(?:user's|your|our)\s+product", r"\bwe"]
+    if own_name.strip():
+        names.append(re.escape(own_name.strip()))
+    claim = re.compile(rf"(?:{'|'.join(names)})\W+(?:\w+\W+){{0,3}}?{_OWN_CLAIM_VERB}", re.IGNORECASE)
+    return any(claim.search(part) and not _HEDGE.search(part) for part in _SENTENCE_END.split(text))
 
 
 def _price_currency(price: str) -> str | None:
@@ -333,11 +351,16 @@ def verify_points(draft: RoleDraft, payload: dict) -> list[RolePoint]:
     text_numbers = set(_numbers(text))
     competitors = {str(entry.get("name", "")).strip().casefold() for entry in payload.get("competitors", [])}
     baseline = not payload.get("changes")
+    own = payload.get("own_product", {})
+    own_unknown = own.get("pricing") == "unknown"
+    own_name = str(own.get("name", ""))
     points: list[RolePoint] = []
     for point in draft.points:
         if point.competitor.strip().casefold() not in competitors:
             continue
         if baseline and (_CHANGE_CLAIM.search(point.fact) or _CHANGE_CLAIM.search(point.meaning)):
+            continue
+        if own_unknown and _own_claim(point.meaning, own_name):
             continue
         if not _numbers_present(point.fact, text_numbers) or not _numbers_present(point.meaning, text_numbers):
             continue
