@@ -47,6 +47,7 @@ MIN_QUALITY_SCORE = 0.24
 PRICING_PATH = re.compile(r"/(?:pricing|plans|compare-plans|pricing-plans|premium)(?:[/.-]|$)", re.IGNORECASE)
 # Sites localize the currency by visitor, so a pricing page may show any of these.
 PRICE_TEXT = re.compile(r"[$€£¥₹₫₩]\s?\d|\d\s?(?:[€£₫]|USD|EUR|GBP|VND)")
+MIN_PRICES_ON_PRICING_PAGE = 3
 
 
 def detect_access_challenge(html: str) -> bool:
@@ -68,9 +69,14 @@ def looks_client_rendered(html: str) -> bool:
 
 
 def pricing_page_without_prices(url: str, text: str) -> bool:
-    """A pricing URL whose text shows no price usually renders its prices with JavaScript."""
+    """A pricing URL whose text shows almost no prices usually renders its prices with JavaScript.
 
-    return bool(PRICING_PATH.search(urlparse(url).path)) and not PRICE_TEXT.search(text or "")
+    Measured: Airtable's static text kept 2 prices of a plan table that rendered 21.
+    """
+
+    if not PRICING_PATH.search(urlparse(url).path):
+        return False
+    return len(PRICE_TEXT.findall(text or "", 0, 250_000)) < MIN_PRICES_ON_PRICING_PAGE
 
 
 def calculate_quality_score(data: dict[str, Any]) -> float:

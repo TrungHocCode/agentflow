@@ -494,15 +494,11 @@ def crawl_url(
                         and (
                             status_can_render
                             or candidate["challenge_detected"]
+                            # A pricing page without prices is not done even when its text looks fine.
+                            or pricing_page_without_prices(final_url, candidate["data"].get("text"))
                             # Client-rendered pages (SPA) often return a usable-looking but
                             # incomplete static shell; render them unless quality is high.
-                            or (
-                                looks_client_rendered(html)
-                                and (
-                                    candidate["quality_score"] < 0.4
-                                    or pricing_page_without_prices(final_url, candidate["data"].get("text"))
-                                )
-                            )
+                            or (looks_client_rendered(html) and candidate["quality_score"] < 0.4)
                             or (
                                 candidate["quality_score"] < MIN_QUALITY_SCORE
                                 and extracted_length < 400
@@ -695,6 +691,8 @@ def crawl_url(
         candidates,
         key=lambda item: (
             not item["challenge_detected"],
+            # On a pricing page the version that shows prices wins over a longer one without them.
+            not pricing_page_without_prices(item["final_url"], item["data"].get("text")),
             item["quality_score"],
             item["engine"] == "browser",
         ),
